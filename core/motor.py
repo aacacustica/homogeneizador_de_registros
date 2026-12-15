@@ -45,6 +45,8 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
     estados_enlace = Counter()
     errores = []
 
+    validar_configuracion(ruta_zip,campaign_id,source_profile)
+    
     with ZipFile(ruta_zip,"r") as archivo_zip:
 
         for archivo in archivo_zip.infolist():
@@ -59,7 +61,7 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
             dispositivo = datos['dispositivo']
             grupo = ( dispositivo,rol )
 
-            validar_configuracion(ruta_zip,campaign_id,source_profile)
+            
 
             contador = resumen[grupo]
 
