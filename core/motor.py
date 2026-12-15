@@ -14,7 +14,8 @@ from .enlace import enriquecer_enlace
 from .lector_csv import leer_muestra_csv
 from .adaptador_acustico import detectar_formato_acustico
 from .tiempo import interpretar_timestamp
-from .calidad import crear_indice,registrar_enlace,resumen_enlaces
+from .calidad import crear_indice,registrar_enlace,resumen_enlaces,resumen_duplicados
+
 from pathlib import Path
 from uuid import uuid4
 from contextlib import closing
@@ -46,7 +47,7 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
     errores = []
 
     validar_configuracion(ruta_zip,campaign_id,source_profile)
-    
+
     with ZipFile(ruta_zip,"r") as archivo_zip:
 
         for archivo in archivo_zip.infolist():
@@ -92,7 +93,7 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
                     if recuperada: contador['filas_recuperadas'] += 1
                     estados_enlace[resultado['join_status']] +=1
 
-                    if conexion is not None: registrar_enlace(conexion,resultado,rol)
+                    if conexion is not None: registrar_enlace(conexion,resultado,rol,cabecera,fila)
 
             except (csv.Error,UnicodeDecodeError,OSError,BadZipFile,ValueError) as error:
 
@@ -172,6 +173,16 @@ if __name__ == '__main__':
             print()
             for nombre,valor in zip(columnas,fila):
                 print(f"{nombre:<25} {valor}")
+
+        print("\n--- AUDITORÍA DE DUPLICADOS ---")
+
+        for resultado in resumen_duplicados(conexion):
+
+            print()
+
+            for variable, valor in resultado.items():
+
+                print(f"{variable:<25} {valor}")
 
     print(f"\nÍndice generado: {ruta_indice}")
 

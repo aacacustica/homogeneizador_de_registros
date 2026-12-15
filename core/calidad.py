@@ -135,10 +135,65 @@ def resumen_enlaces(conexion):
         ORDER BY campaign_id, device_id
     """)
 
+def resumen_duplicados(conexion):
+
+    for modalidad in ("acustica","prediccion"):
+
+
+        consulta = conexion.execute(f"""
+            SELECT
+                campaign_id,
+                device_id,
+
+                SUM(CASE
+                    WHEN n_{modalidad} > 1
+                    THEN 1 ELSE 0 END) AS multiples,
+
+                SUM(CASE
+                    WHEN n_{modalidad} > 1
+                    AND fila_distinta_{modalidad} = 0
+                    THEN 1 ELSE 0 END) AS exactos,
+
+                SUM(CASE
+                    WHEN n_{modalidad} > 1
+                    AND fila_distinta_{modalidad} = 1
+                    AND datos_distintos_{modalidad} = 0
+                    THEN 1 ELSE 0 END) AS equivalentes,
+
+                SUM(CASE
+                    WHEN n_{modalidad} > 1
+                    AND datos_distintos_{modalidad} = 1
+                    THEN 1 ELSE 0 END) AS discrepantes,
+
+                SUM(CASE
+                    WHEN n_{modalidad} > 1
+                    THEN n_{modalidad} - 1
+                    ELSE 0 END) AS filas_adicionales
+
+            FROM enlaces
+
+            GROUP BY campaign_id, device_id
+
+            ORDER BY campaign_id, device_id
+        """)
+
+        columnas = [
+            columna[0]
+            for columna in consulta.description
+        ]
+
+        for fila in consulta:
+
+            resultado = dict(zip(columnas, fila))
+
+            resultado["modalidad"] = modalidad
+
+            yield resultado
+
 
 def generar_huella(datos):
 
-    contenido = json.dumps(datos,sort_keys=True,separatos=(",",":"),ensure_ascii=False,allow_nan=False)
+    contenido = json.dumps(datos,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)
     return hashlib.sha256(contenido.encode("utf-8")).digest()
 
 def obtener_huella(registro,rol):
