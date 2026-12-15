@@ -15,10 +15,8 @@ def main():
 
     print("\n--- CLASIFICACIÓN DE REGISTROS ---\n")
 
-    print(f"{'Dispositivo':<18}")
-    print(f"{'Tipo':<18}")
-    print(f"{'Version':<20}")
-    print(f"{'Archivos':>10}")
+    print(f"{'Dispositivo':<18}" f"{'Tipo':<18}" f"{'Version':<20}" f"{'Archivos':>10}")
+
 
     print("-" * 66)
 
@@ -26,10 +24,8 @@ def main():
 
         dispositivo,tipo,version = clave
         
-        print(f"{dispositivo:<18}")
-        print(f"{tipo:<18}")
-        print(f"{version:<20}")
-        print(f"{cantidad:>10}")
+        print(f"{dispositivo:<18}" f"{tipo:<18}" f"{version:<20}" f"{cantidad:>10}")
+
 
     print("\n--- RUTAS DE EJEMPLO ---\n")
 

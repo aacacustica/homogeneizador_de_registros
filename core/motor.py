@@ -1,0 +1,198 @@
+import csv
+
+from collections import Counter, defaultdict
+from zipfile import ZipFile, BadZipFile
+import sqlite3
+
+from .selector import identificar_rol
+from .clasificador import clasificar_archivo
+from .lector_csv import iterar_csv
+from .adaptador_acustico import normalizar_fila_acustica
+from .adaptador_predicciones import normalizar_fila_prediccion
+from .tiempo import enriquecer_tiempo
+from .enlace import enriquecer_enlace
+from .lector_csv import leer_muestra_csv
+from .adaptador_acustico import detectar_formato_acustico
+from .tiempo import interpretar_timestamp
+from .calidad import crear_indice,registrar_enlace,resumen_enlaces
+from pathlib import Path
+from uuid import uuid4
+from contextlib import closing
+
+def procesar_fila(cabecera,fila,campaign_id,device_id,source_profile,source_file,source_record,rol):
+
+    parametros = {
+        "cabecera": cabecera,
+        "fila": fila,
+        "campaign_id": campaign_id,
+        "device_id": device_id,
+        "source_file": source_file,
+        "source_record": source_record
+    }
+
+    if rol == "acustica_fuente": resultado = normalizar_fila_acustica(**parametros)
+    elif rol in ("prediccion_1s", "prediccion_resumen"): resultado = normalizar_fila_prediccion(**parametros,source_profile=source_profile,rol=rol)
+    else: raise ValueError(f"Rol no procesable: {rol}")
+
+    resultado = enriquecer_tiempo(resultado)
+    resultado = enriquecer_enlace(resultado)
+
+    return resultado
+
+def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion=None):
+
+    resumen = defaultdict(Counter)
+    estados_enlace = Counter()
+    errores = []
+
+    with ZipFile(ruta_zip,"r") as archivo_zip:
+
+        for archivo in archivo_zip.infolist():
+
+            if archivo.is_dir(): continue
+
+            rol = identificar_rol(archivo.filename)
+
+            if rol not in ("acustica_fuente","prediccion_1s","prediccion_resumen"): continue
+
+            datos = clasificar_archivo(archivo.filename)
+            dispositivo = datos['dispositivo']
+            grupo = ( dispositivo,rol )
+
+            validar_configuracion(ruta_zip,campaign_id,source_profile)
+
+            contador = resumen[grupo]
+
+            if limite_por_grupo is not None:
+
+                if contador['archivos'] >= limite_por_grupo: continue
+
+            contador['archivos'] += 1
+
+            try:
+
+                for numero,cabecera,fila,recuperada in iterar_csv(archivo_zip,archivo):
+
+                    contador['filas_leidas'] += 1
+
+                    try:
+
+                        resultado = procesar_fila(cabecera,fila,campaign_id,dispositivo,source_profile,archivo.filename,numero,rol)
+
+                    except (ValueError,TypeError,SyntaxError,OverflowError) as error:
+
+                        contador['errores_fila'] += 1
+                        if len(errores) < 20: errores.append((archivo.filename,numero,str(error)))
+                        continue
+
+                    contador['filas_normalizadas'] += 1
+
+                    if recuperada: contador['filas_recuperadas'] += 1
+                    estados_enlace[resultado['join_status']] +=1
+
+                    if conexion is not None: registrar_enlace(conexion,resultado,rol)
+
+            except (csv.Error,UnicodeDecodeError,OSError,BadZipFile,ValueError) as error:
+
+                contador['errores_archivo'] += 1
+
+                if len(errores) < 20: errores.append((archivo.filename,None,str(error)))
+
+    return resumen,estados_enlace,errores
+
+def validar_configuracion(ruta_zip,campaign_id,source_profile):
+
+    if source_profile not in ("servidor","raspberry"): raise ValueError(f"Perfil desconocido: {source_profile}")
+
+    with ZipFile(ruta_zip,"r") as archivo_zip:
+        for archivo in archivo_zip.infolist():
+
+            if archivo.is_dir(): continue
+            if identificar_rol(archivo.filename) != "acustica_fuente": continue
+
+            muestra = leer_muestra_csv(archivo_zip,archivo,max_files=1)
+
+            if not muestra['filas']: continue
+
+            cabecera = muestra['cabecera']
+
+            perfil_detectado,_ = detectar_formato_acustico(cabecera)
+
+            if perfil_detectado != source_profile: raise ValueError(f"Perfil indicado: {source_profile}. Perfil detectado: {perfil_detectado}")
+
+            fila = muestra["filas"][0]
+
+            if len(fila) != len(cabecera): continue
+
+            registro = dict(zip(cabecera,fila))
+
+            columna_fecha = ("Timestamp" if perfil_detectado == "servidor" else "date")
+
+            fecha,estado = interpretar_timestamp(registro[columna_fecha])
+
+            if estado != "ok": continue
+
+            if len(campaign_id) == 4 and campaign_id.isdigit():
+
+                if fecha.year != int(campaign_id): raise ValueError(f"Campaña indicada: {campaign_id}. Año encontrado: {fecha.year}")
+
+            print(f"Perfil validado: {perfil_detectado}")
+            print(f"Fecha de ejemplo: {fecha}")
+
+            return
+
+    raise ValueError(f"No se ha podido validar la configuración meidante una muestra acústica.")
+
+if __name__ == '__main__':
+
+    ruta = input("Introduce la ruta del ZIP: ")
+    campana = input("Identificador de campaña: ")
+    perfil = input("Perfil de adquisición: ")
+
+    Path("output").mkdir(exist_ok=True)
+
+    ruta_indice = Path("output") / ( f"indice_piloto_{uuid4().hex[:8]}.sqlite")
+
+    with closing(sqlite3.connect(ruta_indice)) as conexion:
+        
+        with conexion:
+            crear_indice(conexion)
+            resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=3,conexion=conexion)
+
+        print(f"\n--- AUDITORÍA DE ENLACES ---")
+
+        consulta = resumen_enlaces(conexion)
+
+        columnas = [columna[0] for columna in consulta.description]
+
+        for fila in consulta:
+
+            print()
+            for nombre,valor in zip(columnas,fila):
+                print(f"{nombre:<25} {valor}")
+
+    print(f"\nÍndice generado: {ruta_indice}")
+
+    
+
+    print("\n--- RESUMEN DEL PROCESAMIENTO ---")
+
+    for grupo,contador in sorted(resumen.items()):
+
+        print(f"\n{grupo}")
+
+        for indicador,cantidad in contador.items():
+
+            print(f"  {indicador:<25}{cantidad:>10}")
+
+    print("\n--- ESTADOS DE ENLACE ---")
+
+    for estado,cantidad in estados.items():
+
+        print(f"{estado:<30}{cantidad:>10}")
+
+    print("\n--- EJEMPLOS DE ERRORES ---")
+
+    for archivo,fila,error in errores:
+
+        print(f"{archivo} | Fila: {fila} | {error}")
