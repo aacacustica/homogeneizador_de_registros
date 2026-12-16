@@ -15,6 +15,7 @@ from .lector_csv import leer_muestra_csv
 from .adaptador_acustico import detectar_formato_acustico
 from .tiempo import interpretar_timestamp
 from .calidad import crear_indice,registrar_enlace,resumen_enlaces,resumen_duplicados
+from .exportador import ExportadorHorario
 
 from pathlib import Path
 from uuid import uuid4
@@ -40,7 +41,7 @@ def procesar_fila(cabecera,fila,campaign_id,device_id,source_profile,source_file
 
     return resultado
 
-def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion=None):
+def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion=None,exportador=None):
 
     resumen = defaultdict(Counter)
     estados_enlace = Counter()
@@ -94,6 +95,13 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
                     estados_enlace[resultado['join_status']] +=1
 
                     if conexion is not None: registrar_enlace(conexion,resultado,rol,cabecera,fila)
+
+                    resultado['csv_recovered'] = recuperada
+
+                    if exportador is not None: 
+                        
+                        exportador.guardar(resultado,rol)
+                        exportador.revisar_registro(resultado,rol)
 
             except (csv.Error,UnicodeDecodeError,OSError,BadZipFile,ValueError) as error:
 
@@ -154,40 +162,52 @@ if __name__ == '__main__':
 
     Path("output").mkdir(exist_ok=True)
 
-    ruta_indice = Path("output") / ( f"indice_piloto_{uuid4().hex[:8]}.sqlite")
+    ruta_salida = Path("output") / ( f"piloto_{uuid4().hex[:8]}")
+    with ExportadorHorario(ruta_salida) as exportador:
 
-    with closing(sqlite3.connect(ruta_indice)) as conexion:
-        
-        with conexion:
-            crear_indice(conexion)
-            resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=3,conexion=conexion)
+        ruta_indice = ruta_salida / "indice.sqlite"
 
-        print(f"\n--- AUDITORÍA DE ENLACES ---")
+        with closing(sqlite3.connect(ruta_indice)) as conexion:
+            
+            with conexion:
+                crear_indice(conexion)
+                resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=3,conexion=conexion,exportador=exportador)
 
-        consulta = resumen_enlaces(conexion)
+            print(f"\n--- AUDITORÍA DE ENLACES ---")
 
-        columnas = [columna[0] for columna in consulta.description]
+            consulta = resumen_enlaces(conexion)
 
-        for fila in consulta:
+            columnas = [columna[0] for columna in consulta.description]
 
-            print()
-            for nombre,valor in zip(columnas,fila):
-                print(f"{nombre:<25} {valor}")
+            for fila in consulta:
 
-        print("\n--- AUDITORÍA DE DUPLICADOS ---")
+                print()
+                for nombre,valor in zip(columnas,fila):
+                    print(f"{nombre:<25} {valor}")
 
-        for resultado in resumen_duplicados(conexion):
+            print("\n--- AUDITORÍA DE DUPLICADOS ---")
 
-            print()
+            for resultado in resumen_duplicados(conexion):
 
-            for variable, valor in resultado.items():
+                print()
 
-                print(f"{variable:<25} {valor}")
+                for variable, valor in resultado.items():
 
-    print(f"\nÍndice generado: {ruta_indice}")
+                    print(f"{variable:<25} {valor}")
 
-    
+    print("\n--- REGISTROS EXPORTADOS ---")
 
+    for rol, cantidad in exportador.contadores.items():
+
+        print(f"{rol:<25}{cantidad:>10}")
+
+    print(
+        "\nVariantes de esquema:",
+        len(exportador.variantes_esquema)
+    )
+
+    print(f"\nResultados guardados en: {ruta_salida}")
+    print(f"Índice generado: {ruta_indice}")
     print("\n--- RESUMEN DEL PROCESAMIENTO ---")
 
     for grupo,contador in sorted(resumen.items()):
