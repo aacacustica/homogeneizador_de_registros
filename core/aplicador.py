@@ -1,0 +1,148 @@
+import csv
+import json
+
+from pathlib import Path
+from collections import Counter
+from uuid import uuid4
+
+def cargar_decisiones(ruta_resolucion):
+
+    ruta_resolucion = Path(ruta_resolucion)
+
+    decisiones = {}
+
+    def registrar(referencia,join_key,accion):
+
+        clave = {referencia['archivo_normalizado'],int(referencia['fila_normalizada'])}
+
+        if clave in decisiones: raise ValueError(f"Decisión duplicada: {clave}")
+
+        decisiones[clave] = {
+            "join_key": join_key,
+            "source_file": referencia["source_file"],
+            "source_record": str(referencia["source_record"]),
+            "accion": accion
+        }  
+
+        with ( ruta_resolucion / "resoluciones_exactas.jsonl").open(encoding='utf-8') as archivo:
+
+            for linea in archivo:
+
+                resolucion = json.loads(linea)
+                if resolucion['estado'] != 'resuelto exacto': continue
+
+                registrar(resolucion['conservar'],resolucion['join_key'],'conservar_exacto')
+
+                for referencia in resolucion['excluir_de_entrega']: registrar(referencia,resolucion['join_key'],'excluir_exacto')
+
+
+        with( ruta_resolucion / "resoluciones_discrepantes.jsonl").open(encoding='utf-8') as archivo:
+
+            for linea in archivo:
+
+                resolucion = json.loads(linea)
+
+                if resolucion['politica'] != 'excluir_del_enlace_estricto': raise ValueError("Politica desconocida")
+
+                for referencia in resolucion['excluir_de_conjunto_estricto']: registrar(referencia,resolucion['join_key'],'excluir_discrepante')
+
+    return decisiones
+
+
+def aplicar_resoluciones(origen,ruta_resolucion,salida):
+
+    origen = Path(origen)
+    salida = Path(salida)
+
+    decisiones = cargar_decisiones(ruta_resolucion)
+
+    resumen = Counter()
+    aplicadas = set()
+
+    temporal = salida.with_name(salida.name + ".tmp")
+
+    if salida.exists(): raise FileExistsError(salida)
+
+    temporal.mkdir(exist_ok=False)
+
+    for ruta in sorted(origen.rglob("*.csv")):
+
+        relativa = ruta.relative_to(origen)
+        destino = temporal / relativa
+
+        destino.parent.mkdir(parents=True,exist_ok=True)
+
+        with ruta.open(encoding='utf-8',newline="") as entrada:
+
+            with destino.open("w",encoding='utf-8',newline="") as archivo_salida:
+
+                lector = csv.reader(entrada)
+                escritor = csv.writer(archivo_salida)
+
+                cabecera = next(lector)
+
+                escritor.writerow(cabecera)
+
+                indice_join = cabecera.index("join_key")
+                indice_fuente = cabecera.index("source_file")
+                indice_registro = cabecera.index("source_record")
+
+                for numero,fila in enumerate(lector,start=1):
+
+                    resumen['filas_leidas'] += 1
+
+                    if len(fila) != len(cabecera): raise ValueError(f"Fila incorrecta: {ruta},{numero}")
+
+                    clave = (relativa.as_posix(),numero)
+
+                    decision = decisiones.get(clave)
+
+                    if decision is not None:
+
+                        if(fila[indice_join] != decision['join_key'] or fila[indice_fuente] != decision['source_file'] or fila[indice_registro] != decision['source_record']): raise RuntimeError(f"Referencia incorrecta: {clave}")
+
+                        aplicadas.add(clave)
+                        accion = decision['accion']
+                        resumen[accion] +=1
+
+                        if accion.startswith("excluir_"): continue
+
+                    escritor.writerow(fila)
+                    resumen['filas_exportadas'] += 1
+
+        resumen['archivos_csv'] += 1
+
+    if aplicadas != set(decisiones): raise RuntimeError(f"No se han aplicado todas las decisiones")
+
+    excluidas = (resumen['excluir_exacto'] + resumen['excluir_discrepante'])
+
+    if resumen['filas_leidas'] != (resumen['filas_exportadas'] + excluidas): raise RuntimeError(f"El balance de registros no coincide")
+
+    resumen['filas_excluidas'] = excluidas
+
+    with (origen / "informe_registros.json").open(encoding='utf-8') as archivo: informe_original = json.load(archivo)
+
+    if resumen['filas_leidas'] != informe_original['filas_exportadas']: raise RuntimeError(f"El recuento no coincide con los datos normalizados. Se han quedado filas sin corregir")
+
+    with (temporal / "informe_aplicacion.json").open("w",encoding='utf-8') as archivo: json.dump(dict(resumen),archivo,indent=4,ensure_ascii=False)
+
+    temporal.rename(salida)
+
+    return resumen
+
+
+if __name__ == "__main__":
+
+    origen = Path(input("Ruta de los datos normalizados: ").strip().strip('"'))
+    ruta_resolucion = Path(input("Ruta de las resoluciones: ").strip().strip('"'))
+    
+    salida = origen.parent / (f"depurado_{origen.name}_{uuid4().hex[:8]}")
+
+    resumen = aplicar_resoluciones(origen,ruta_resolucion,salida)
+
+    print("\n--- APLICACIÓN DE RESOLUCIONES ---")
+
+    for indicador, cantidad in resumen.items(): print(f"{indicador:<30}{cantidad:>12,}")
+
+    print(f"\nResultados guardados en: {salida}")
+                

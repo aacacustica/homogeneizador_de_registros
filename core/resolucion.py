@@ -2,7 +2,7 @@ import csv
 import sqlite3
 
 from pathlib import Path
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from uuid import uuid4
 
@@ -171,6 +171,203 @@ def recuperar_evidencias(origen,ruta_catalogo):
     ruta_temporal.replace(ruta_evidencias)
 
     return resumen,ruta_evidencias
+
+
+def obtener_contenido_comparable(registro):
+
+    campos_trazabilida = {"source_file","source_record","csv_recovered"}
+
+    return {clave:valor for clave,valor in registro.items() if clave not in campos_trazabilida}
+
+def obtener_referencia(evidencia):
+
+    registro = evidencia['registro']
+
+    return {
+        "archivo_normalizado": evidencia['archivo_normalizado'],
+        "fila_normalizada": evidencia['fila_normalizada'],
+        "source_file": registro['source_file'],
+        "source_record": registro['source_record'],
+        "csv_recovered": registro['csv_recovered']
+    }
+
+def resolver_exactos(ruta_catalogo,ruta_evidencias):
+
+    ruta_evidencias = Path(ruta_evidencias)
+    catalogo = leer_catalogo(ruta_catalogo)
+
+    exactos = {clave: fila for clave,fila in catalogo.items() if fila['tipo_duplicado'] == "exacto"}
+
+    grupos = defaultdict(list)
+    resumen = Counter()
+
+    with ruta_evidencias.open(encoding='utf-8') as archivo:
+
+        for linea in archivo:
+
+            evidencia = json.loads(linea)
+            clave = (evidencia['join_key'],evidencia['modalidad'])
+
+            if clave in exactos:grupos[clave].append(evidencia)
+
+    esperadas = Counter({clave:int(fila['n_filas']) for clave,fila in exactos.items()})
+    halladas = Counter({clave:len(filas) for clave,filas in grupos.items()})
+
+    if esperadas != halladas: raise RuntimeError(f"Las evidencias no coinciden con el catálogo")
+
+    ruta_resoluciones = ruta_evidencias.with_name("resoluciones_exactas.jsonl")
+
+    with ruta_resoluciones.open("x",encoding='utf-8') as salida:
+
+        for clave, filas in sorted(grupos.items()): 
+
+            contenido = obtener_contenido_comparable(filas[0]["registro"])
+            coinciden = all(obtener_contenido_comparable(fila['registro']) == contenido for fila in filas)
+            referencias = [obtener_referencia(fila) for fila in filas]
+            referencias.sort(key=lambda ref:(ref['source_file'],int(ref['source_record']),ref['archivo_normalizado'],ref['fila_normalizada']))
+
+            if coinciden:
+
+                estado = "resuelto_exacto"
+                conservar = referencias[0]
+                excluir = referencias[1:]
+
+                resumen['resueltos'] += 1
+                resumen['filas_a_excluir'] += len(excluir)
+
+            else:
+
+                estado = "pendiente_verificación"
+                conservar = None
+                excluir = []
+
+                resumen['pendientes'] += 1
+
+            resolucion = {
+                "join_key":clave[0],
+                "modalidad": clave[1],
+                "estado": estado,
+                "conservar": conservar,
+                "excluir_de_entrega": excluir,
+                "registros_originales": referencias
+            }
+
+            salida.write(json.dumps(resolucion,ensure_ascii=False) + "\n") 
+    
+    return resumen,ruta_resoluciones     
+
+def clasificar_conflicto(filas,modalidad):
+
+    estados_validos = {'con_resultados',"sin_prediccion_valida"}
+
+    if modalidad == "acustica": return "mediciones_acusticas_distintas"
+
+    registros = [fila['registro'] for fila in filas]
+    estados = {registro['prediction_status'] for registro in registros}
+    clases = {tuple(json.loads(registro['classes'])) for registro in registros}
+    probabilidades = {tuple(json.loads(registro['probabilities'])) for registro in registros}
+
+    if not estados.issubset(estados_validos): return "prediccion_no_comparable"
+
+    if ("con_resultados" in estados and "sin_prediccion_valida" in estados): return "valida_y_sin_prediccion_valida"
+    if (len(clases) > 1): return "clases distintas"
+    if (len(probabilidades) > 1): return "misma_clase_diferente_probabilidad"
+
+    return "otras_discrepancias"
+
+
+def analizar_discrepantes(ruta_catalogo,ruta_evidencias):
+
+    ruta_evidencias = Path(ruta_evidencias)
+    catalogo = leer_catalogo(ruta_catalogo)
+
+    discrepantes = {clave: fila for clave,fila in catalogo.items() if fila['tipo_duplicado'] == 'discrepante'}
+    grupos = defaultdict(list)
+    resumen = Counter()
+
+    with ruta_evidencias.open(encoding='utf-8') as archivo:
+
+        for linea in archivo:
+
+            evidencia = json.loads(linea)
+            clave = (evidencia['join_key'],evidencia['modalidad'])
+
+            if clave in discrepantes: grupos[clave].append(evidencia)
+
+    esperadas = Counter({clave: int(fila['n_filas']) for clave,fila in discrepantes.items()})
+    halladas = Counter({clave:len(filas) for clave,filas in grupos.items()})
+
+    if esperadas != halladas: raise RuntimeError(f"Las evidencias discrepantes no coinciden con el catálogo.")
+
+    ruta_conflictos = ruta_evidencias.with_name("conflictos_discrepantes.jsonl")
+
+    with ruta_conflictos.open("x",encoding='utf-8') as salida:
+
+        for clave, filas in sorted(grupos.items()):
+
+            tipo = clasificar_conflicto(filas,clave[1])
+            
+            conflicto = {
+                "join_key": clave[0],
+                "modalidad": clave[1],
+                "tipo_conflicto": tipo,
+                "estado": "pendiente_resolucion",
+                "alternativas": filas
+            }
+
+            salida.write(json.dumps(conflicto,ensure_ascii=False) + "\n")
+            resumen[tipo] += 1
+
+    return resumen,ruta_conflictos
+
+
+def establecer_politica_discrepantes(ruta_conflictos):
+
+    ruta_conflictos = Path(ruta_conflictos)
+    ruta_resoluciones = ruta_conflictos.with_name("resoluciones_discrepantes.jsonl")
+
+    resumen = Counter()
+
+    with ruta_conflictos.open(encoding='utf-8') as archivo:
+
+        with ruta_resoluciones.open('x',encoding='utf-8') as salida:
+
+            for linea in archivo: 
+
+                conflicto = json.loads(linea)
+                alternativas = conflicto['alternativas']
+                referencias = [obtener_referencia(fila) for fila in alternativas]
+                clases_consenso = None
+
+                if conflicto['modalidad'] == 'prediccion':
+
+                    registros = [fila['registro'] for fila in alternativas]
+                    clases = [json.loads(registro['classes'])for registro in registros]
+
+                    todas_validas = all(registro['prediction_status'] == 'con_resultados' for registro in registros)
+                    mismas_clases = all(clase == clases[0] for clase in clases)
+
+                    if todas_validas and mismas_clases and clases[0]:
+                        clases_consenso = 0
+                        resumen['consenso_clase'] += 1
+
+                resolucion = {
+                    "join_key": conflicto["join_key"],
+                    "modalidad": conflicto["modalidad"],
+                    "tipo_conflicto": conflicto["tipo_conflicto"],
+                    "estado": "pendiente_revision",
+                    "politica": "excluir_del_enlace_estricto",
+                    "clases_consenso": clases_consenso,
+                    "conservar": None,
+                    "excluir_de_conjunto_estricto": referencias
+                }
+
+                salida.write(json.dumps(resolucion,ensure_ascii=False) + "\n")
+                resumen['claves_en_cuarentena'] += 1
+                resumen['filas_en_cuarentena'] += len(referencias)
+    
+    return resumen,ruta_resoluciones
+
 if __name__ == "__main__":
 
     ruta = input("Ruta de la carpeta de resultados: ")
@@ -201,3 +398,33 @@ if __name__ == "__main__":
 
     print(f"{'Total':<20}"f"{sum(resumen_evidencias.values()):>10,}")
     print(f"\nEvidencias guardadas en: {ruta_evidencias}")
+
+    resumen_resolucion,ruta_resoluciones = resolver_exactos(ruta_csv,ruta_evidencias)
+
+    print("\n--- RESOLUCIÓN DE DUPLICADOS EXACTOS ---")
+
+    for indicador in ("resueltos","pendientes","filas_a_excluir"): print(f"{indicador:<25}"f"{resumen_resolucion[indicador]:>10,}")
+        
+    print(f"\nResoluciones guardadas en: {ruta_resoluciones}")
+
+    resumen_conflictos,ruta_conflictos = analizar_discrepantes(ruta_csv,ruta_evidencias)
+
+    print("\n--- ANÁLISIS DE CONFLICTOS ---")
+
+    for tipo, cantidad in sorted(resumen_conflictos.items()): print(f"{tipo:<45}{cantidad:>10,}")
+
+    print(f"{'Total':<45}"f"{sum(resumen_conflictos.values()):>10,}")
+    print(f"\nConflictos guardados en: {ruta_conflictos}")
+
+    resumen_politica,ruta_politica = establecer_politica_discrepantes(ruta_conflictos)
+
+    print("\n--- POLÍTICA DE RESOLUCIÓN ---")
+
+
+    for indicador, cantidad in resumen_politica.items():
+
+        print(f"{indicador:<30}{cantidad:>10,}")
+
+        print(f"\n Política guardado en: {ruta_politica}")
+
+    
