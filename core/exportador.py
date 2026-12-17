@@ -78,8 +78,8 @@ class ExportadorHorario:
 
         if estado_enlace not in ("candidata","resumen_grabacion"): motivos.append(f"enlace_{estado_enlace}")
 
-        if registro.get("csv_recorded"): motivos.append("csv_recuperado")
-        if registro.get("prediction_status") in ("incompleto","dato_ausente"): motivos.append(registro['prerediction_status'])
+        if registro.get("csv_recovered"): motivos.append("csv_recuperado")
+        if registro.get("prediction_status") in ("incompleto","dato_ausente"): motivos.append(registro['prediction_status'])
 
         if motivos:
 
@@ -132,7 +132,7 @@ class ExportadorHorario:
 
                 if (anterior != cabecera) and (set(anterior) != set(cabecera)):
 
-                    firma = hashlib.sha256(json.dumps(sorted(cabecera).encode("utf-8"))).hexdigest()[:12]
+                    firma = hashlib.sha256(json.dumps(sorted(cabecera)).encode("utf-8")).hexdigest()[:12]
                     ruta = ruta.with_name(f"{ruta.stem}_schema_{firma}.csv")
                     self.variantes_esquema.add(str(ruta))
 
