@@ -55,6 +55,8 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
     
     archivos_procesados = 0
     filas_procesadas = 0
+    filas_lote = 0
+    filas_confirmadas = 0
 
     validar_configuracion(ruta_zip,campaign_id,source_profile)
 
@@ -84,9 +86,12 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
 
             try:
 
+
+
                 for numero,cabecera,fila,recuperada in iterar_csv(archivo_zip,archivo):
 
                     contador['filas_leidas'] += 1
+
 
                     try:
 
@@ -177,11 +182,11 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
 
         if exportador is not None: exportador.vaciar_buffers()
 
-        conexion.vaciar_buffers()
+        exportador.vaciar_buffers()
 
         conexion.commit()
 
-        filas_confirmadas += filas_lote.as_integer_ratio
+        filas_confirmadas += filas_lote
         print(f"SQLite | Filas confimadas: {filas_confirmadas:,}",flush=True)
 
     return resumen,estados_enlace,errores
