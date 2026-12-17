@@ -21,6 +21,11 @@ class ExportadorHorario:
         self.archivo_incidencias = (self.ruta_salida / "incidencias.jsonl").open("w",encoding='utf-8')
         self.contadores_incidencias = Counter()
 
+    def vaciar_buffers(self):
+
+        for archivo,_ in self.archivos_abiertos.values(): archivo.flush()
+        self.archivo_incidencias.flush()
+    
     def registrar_incidencia(self,tipo,**datos):
 
         incidencia = {

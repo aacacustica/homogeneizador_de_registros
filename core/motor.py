@@ -45,7 +45,7 @@ def procesar_fila(cabecera,fila,campaign_id,device_id,source_profile,source_file
 
     return resultado
 
-def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion=None,exportador=None):
+def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion=None,exportador=None,tamano_lote=50000):
 
     resumen = defaultdict(Counter)
     estados_enlace = Counter()
@@ -71,8 +71,6 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
             datos = clasificar_archivo(archivo.filename)
             dispositivo = datos['dispositivo']
             grupo = ( dispositivo,rol )
-
-            
 
             contador = resumen[grupo]
 
@@ -128,6 +126,21 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
                         exportador.guardar(resultado,rol)
                         exportador.revisar_registro(resultado,rol)
 
+                    if conexion is not None:
+
+                        filas_lote += 1
+
+                        if filas_lote >= tamano_lote:
+
+                            if exportador is not None: exportador.vaciar_buffers()
+
+                            conexion.commit()
+
+                            filas_confirmadas += filas_lote
+                            filas_lote = 0
+
+                            print(f"SQLite | Filas confirmadas: {filas_confirmadas:,}",flush=True)
+
             except (csv.Error,UnicodeDecodeError,OSError,BadZipFile,ValueError) as error:
 
                 contador['errores_archivo'] += 1
@@ -159,6 +172,17 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
                 print(f"Archivos:{archivos_procesados:,} |"
                       f"Filas: {filas_procesadas:,} | "
                       f"Velocidad: {velocidad:,.0f} filas/s",flush=True)
+
+    if conexion is not None and filas_lote > 0:
+
+        if exportador is not None: exportador.vaciar_buffers()
+
+        conexion.vaciar_buffers()
+
+        conexion.commit()
+
+        filas_confirmadas += filas_lote.as_integer_ratio
+        print(f"SQLite | Filas confimadas: {filas_confirmadas:,}",flush=True)
 
     return resumen,estados_enlace,errores
 
@@ -231,7 +255,7 @@ if __name__ == '__main__':
             
             with conexion:
                 crear_indice(conexion)
-                resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=limite,conexion=conexion,exportador=exportador)
+                resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=limite,conexion=conexion,exportador=exportador,tamano_lote=tamano_lote)
 
             print(f"\n--- AUDITORÍA DE ENLACES ---")
 
