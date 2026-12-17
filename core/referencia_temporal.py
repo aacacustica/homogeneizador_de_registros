@@ -14,7 +14,6 @@ CAMPOS_REGIMEN = ("campaign_id","device_id",
                   "diferencia_utc_declarada_s",
                   "comparacion_utc_epoch",
                   "diferencia_utc_epoch_s",
-                  "diferencia_utc_epoch_s",
                   "ac_utc_verificada_presente",
                   "pred_utc_verificada_presente")
 
@@ -28,7 +27,7 @@ def comparar_utc(acustica,prediccion):
     fecha_acustica = datetime.fromisoformat(acustica)
     fecha_prediccion = datetime.fromisoformat(prediccion)
 
-    if (fecha_acustica.utcoffset is None or fecha_prediccion.utcoffset is None): raise ValueError(f"Fecha sin referencia UTC")
+    if (fecha_acustica.utcoffset() is None or fecha_prediccion.utcoffset() is None): raise ValueError(f"Fecha sin referencia UTC")
 
     diferencia = (fecha_prediccion - fecha_acustica).total_seconds()
 
