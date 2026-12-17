@@ -125,24 +125,24 @@ def recuperar_evidencias(origen,ruta_catalogo):
         fila['modalidad']) for fila in catalogo.values()
     }
 
-    ruta_evidencias = ruta_catalogo.with_name("evidencias_duplicados.json")
+    ruta_evidencias = ruta_catalogo.with_name("evidencias_duplicados.jsonl")
     ruta_temporal = ruta_evidencias.with_suffix(".tmp")
 
     with ruta_temporal.open("x",encoding='utf-8') as salida:
 
-        for ruta in sorted(origen.rglob(".csv")):
+        for ruta in sorted(origen.rglob("*.csv")):
 
             campana,dispositivo,rol,hora = identificar_salida(ruta,origen)
 
             if rol == "acustica_fuente": modalidad = "acustica"
-            elif rol == "prediccion_1s": modalidad == "prediccion"
+            elif rol == "prediccion_1s": modalidad = "prediccion"
             else: continue
 
             grupo = (campana,dispositivo,modalidad)
 
             if grupo not in grupos: continue
 
-            with ruta.opeN(encoding="utf-8",newline="") as archivo:
+            with ruta.open(encoding="utf-8",newline="") as archivo:
 
                 lector = csv.DictReader(archivo)
 
