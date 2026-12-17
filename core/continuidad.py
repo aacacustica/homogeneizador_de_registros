@@ -15,7 +15,7 @@ def auditar_continuidad(ruta_salida,source_profile):
 
     informes = []
 
-    for ruta in ruta_salida.rglob(".csv"):
+    for ruta in ruta_salida.rglob("*.csv"):
 
         campana,dispositivo,rol,hora = identificar_salida(ruta,ruta_salida)
 
@@ -86,7 +86,7 @@ def auditar_continuidad(ruta_salida,source_profile):
 
                     if primera is None: primera = instante
                     if ultima is not None: 
-                        diferencia = int(instante - ultima).total_seconds()
+                        diferencia = int((instante - ultima).total_seconds())
 
                         if diferencia > 1:
 
@@ -137,7 +137,7 @@ def auditar_continuidad(ruta_salida,source_profile):
 
                     })
 
-                informes.append(informes)
+                informes.append(informe)
 
     with (ruta_salida / "huecos_nominales.json").open("w",encoding = 'utf-8') as archivo_huecos:
 

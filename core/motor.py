@@ -216,7 +216,9 @@ if __name__ == '__main__':
 
     if modo not in ("piloto","completo"): raise ValueError(f"Modo desconocido: {modo}")
 
-    limite = 1000 if modo == "piloto" else None
+    limite = 3 if modo == "piloto" else None
+
+    tamano_lote = 1000 if modo == "piloto" else 50000
 
     Path("output").mkdir(exist_ok=True)
 
