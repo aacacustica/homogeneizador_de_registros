@@ -183,3 +183,4 @@ test/
 #ignore files with PASSWORDS ON GOD
 .env
 /tests
+/output

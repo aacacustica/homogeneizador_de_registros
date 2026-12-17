@@ -3,6 +3,7 @@ import csv
 from collections import Counter, defaultdict
 from zipfile import ZipFile, BadZipFile
 import sqlite3
+from time import monotonic
 
 from .selector import identificar_rol
 from .clasificador import clasificar_archivo
@@ -15,6 +16,9 @@ from .lector_csv import leer_muestra_csv
 from .adaptador_acustico import detectar_formato_acustico
 from .tiempo import interpretar_timestamp
 from .calidad import crear_indice,registrar_enlace,resumen_enlaces,resumen_duplicados
+from .finalizador import finalizar_exportacion
+from .continuidad import auditar_continuidad
+
 from .exportador import ExportadorHorario
 
 from pathlib import Path
@@ -47,6 +51,11 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
     estados_enlace = Counter()
     errores = []
 
+    inicio_proceso = monotonic()
+    
+    archivos_procesados = 0
+    filas_procesadas = 0
+
     validar_configuracion(ruta_zip,campaign_id,source_profile)
 
     with ZipFile(ruta_zip,"r") as archivo_zip:
@@ -73,6 +82,8 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
 
             contador['archivos'] += 1
 
+            filas_antes = contador['filas_leidas']
+
             try:
 
                 for numero,cabecera,fila,recuperada in iterar_csv(archivo_zip,archivo):
@@ -86,6 +97,20 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
                     except (ValueError,TypeError,SyntaxError,OverflowError) as error:
 
                         contador['errores_fila'] += 1
+
+                        if exportador is not None:
+
+                            exportador.registrar_incidencia(
+                                "error_fila",
+                                campaign_id=campaign_id,
+                                device_id=dispositivo,
+                                rol=rol,
+                                source_file=archivo.filename,
+                                source_record=numero,
+                                error=str(error),
+                                cabecera=cabecera,
+                                fila_original=fila
+                            )
                         if len(errores) < 20: errores.append((archivo.filename,numero,str(error)))
                         continue
 
@@ -107,7 +132,33 @@ def procesar_zip(ruta_zip,campaign_id,source_profile,limite_por_grupo=3,conexion
 
                 contador['errores_archivo'] += 1
 
-                if len(errores) < 20: errores.append((archivo.filename,None,str(error)))
+                if exportador is not None:
+
+                    exportador.registrar_incidencia(
+                        "error_archivo",
+                        campaign_id=campaign_id,
+                        device_id=dispositivo,
+                        rol=rol,
+                        source_file=archivo.filename,
+                        error=str(error)
+                            )
+
+                    if len(errores) < 20: 
+                        errores.append((archivo.filename,None,str(error)))
+                        continue
+
+            archivos_procesados += 1
+            filas_procesadas += (contador['filas_leidas'] - filas_antes)
+
+            if archivos_procesados % 1000 == 0:
+
+                transcurrido = monotonic() - inicio_proceso
+
+                velocidad = filas_procesadas / max(transcurrido,1)
+
+                print(f"Archivos:{archivos_procesados:,} |"
+                      f"Filas: {filas_procesadas:,} | "
+                      f"Velocidad: {velocidad:,.0f} filas/s",flush=True)
 
     return resumen,estados_enlace,errores
 
@@ -154,15 +205,22 @@ def validar_configuracion(ruta_zip,campaign_id,source_profile):
 
     raise ValueError(f"No se ha podido validar la configuración meidante una muestra acústica.")
 
+
+
 if __name__ == '__main__':
 
     ruta = input("Introduce la ruta del ZIP: ")
     campana = input("Identificador de campaña: ")
     perfil = input("Perfil de adquisición: ")
+    modo = input("Modo de ejecución (piloto/completo): ").strip().lower()
+
+    if modo not in ("piloto","completo"): raise ValueError(f"Modo desconocido: {modo}")
+
+    limite = 1000 if modo == "piloto" else None
 
     Path("output").mkdir(exist_ok=True)
 
-    ruta_salida = Path("output") / ( f"piloto_{uuid4().hex[:8]}")
+    ruta_salida = Path("output") / ( f"{modo}_{uuid4().hex[:8]}")
     with ExportadorHorario(ruta_salida) as exportador:
 
         ruta_indice = ruta_salida / "indice.sqlite"
@@ -171,7 +229,7 @@ if __name__ == '__main__':
             
             with conexion:
                 crear_indice(conexion)
-                resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=3,conexion=conexion,exportador=exportador)
+                resumen,estados,errores = procesar_zip(ruta.strip().strip('"'),campana.strip(),perfil.strip().lower(),limite_por_grupo=limite,conexion=conexion,exportador=exportador)
 
             print(f"\n--- AUDITORÍA DE ENLACES ---")
 
@@ -195,19 +253,42 @@ if __name__ == '__main__':
 
                     print(f"{variable:<25} {valor}")
 
-    print("\n--- REGISTROS EXPORTADOS ---")
+        print("\n--- REGISTROS EXPORTADOS ---")
 
-    for rol, cantidad in exportador.contadores.items():
+        for rol, cantidad in exportador.contadores.items():
 
-        print(f"{rol:<25}{cantidad:>10}")
+            print(f"{rol:<25}{cantidad:>10}")
 
-    print(
-        "\nVariantes de esquema:",
-        len(exportador.variantes_esquema)
-    )
+        print("\n--- INCIDENCIAS REGISTRADAS ---")
+
+        for tipo, cantidad in exportador.contadores_incidencias.items():
+
+            print(f"{tipo:<25}{cantidad:>10}")
+
+    print("Total de incidencias:",sum(exportador.contadores_incidencias.values()))
+
+    print("\nVariantes de esquema:",len(exportador.variantes_esquema))
+
+    informe = finalizar_exportacion(ruta_salida,resumen,limite_por_grupo=limite)
+    print(f"\n--- VALIDACIÓN FINAL ---")
+    for variable,valor in informe.items():
+        print(f"{variable:<25} {valor}")
 
     print(f"\nResultados guardados en: {ruta_salida}")
     print(f"Índice generado: {ruta_indice}")
+
+    informes_continuidad = auditar_continuidad(ruta_salida,perfil.strip().lower())
+
+    print("\n--- CONTINUIDAD TEMPORAL ---")
+
+    for informe in informes_continuidad:
+
+        print()
+
+        for variable, valor in informe.items():
+
+            print(f"{variable:<30} {valor}")
+
     print("\n--- RESUMEN DEL PROCESAMIENTO ---")
 
     for grupo,contador in sorted(resumen.items()):
