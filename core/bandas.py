@@ -54,10 +54,10 @@ def preparar_esquema(cabecera,prefijo=""):
 
     for canonica,alternativa in MAPA_BANDAS.items():
 
-        destino = f"{prefijo}{canonica} Hz"
+        destino = f"{prefijo}{canonica}Hz"
         candidatas = [destino]
 
-        if alternativa is not None: candidatas.append(f"{prefijo}{alternativa} Hz")
+        if alternativa is not None: candidatas.append(f"{prefijo}{alternativa}Hz")
 
         encontradas = [columna for columna in candidatas if columna in cabecera]
         correspondencias[destino] = encontradas
