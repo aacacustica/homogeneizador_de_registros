@@ -348,7 +348,7 @@ def establecer_politica_discrepantes(ruta_conflictos):
                     mismas_clases = all(clase == clases[0] for clase in clases)
 
                     if todas_validas and mismas_clases and clases[0]:
-                        clases_consenso = 0
+                        clases_consenso = clases[0]
                         resumen['consenso_clase'] += 1
 
                 resolucion = {

@@ -1,6 +1,9 @@
 import csv
 import json
+import sqlite3
 
+from contextlib import closing
+from .resolucion import leer_catalogo
 from pathlib import Path
 from collections import Counter
 from uuid import uuid4
@@ -132,7 +135,17 @@ def aplicar_resoluciones(origen,ruta_resolucion,salida):
 
     return resumen
 
+def reutilizar_sin_duplicados(origen,ruta_resolucion):
 
+    origen = Path(origen)
+    ruta_resolucion = Path(ruta_resolucion)
+
+    catalogo = leer_catalogo(ruta_resolucion / "catalogo_duplicados.csv")
+    decisiones = cargar_decisiones(ruta_resolucion)
+
+    if catalogo or decisiones: raise RuntimeError(f"No se pueden reutilizar los datos: existen duplicados o decisiones pendientes.")
+    #TODO
+    
 if __name__ == "__main__":
 
     origen = Path(input("Ruta de los datos normalizados: ").strip().strip('"'))
