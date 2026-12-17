@@ -5,46 +5,48 @@ from pathlib import Path
 from collections import Counter
 from uuid import uuid4
 
+def registrar(referencia,join_key,accion,decisiones):
+
+    clave = (referencia['archivo_normalizado'],int(referencia['fila_normalizada']))
+
+    if clave in decisiones: raise ValueError(f"Decisión duplicada: {clave}")
+
+    decisiones[clave] = {
+        "join_key": join_key,
+        "source_file": referencia["source_file"],
+        "source_record": str(referencia["source_record"]),
+        "accion": accion
+    }  
+
+    return decisiones
+
 def cargar_decisiones(ruta_resolucion):
 
     ruta_resolucion = Path(ruta_resolucion)
 
     decisiones = {}
 
-    def registrar(referencia,join_key,accion):
+    with ( ruta_resolucion / "resoluciones_exactas.jsonl").open(encoding='utf-8') as archivo:
 
-        clave = {referencia['archivo_normalizado'],int(referencia['fila_normalizada'])}
+        for linea in archivo:
 
-        if clave in decisiones: raise ValueError(f"Decisión duplicada: {clave}")
+            resolucion = json.loads(linea)
+            if resolucion['estado'] != 'resuelto_exacto': raise ValueError(f"Resolución exacta pendiente o desconocida")
 
-        decisiones[clave] = {
-            "join_key": join_key,
-            "source_file": referencia["source_file"],
-            "source_record": str(referencia["source_record"]),
-            "accion": accion
-        }  
+            registrar(resolucion['conservar'],resolucion['join_key'],'conservar_exacto',decisiones)
 
-        with ( ruta_resolucion / "resoluciones_exactas.jsonl").open(encoding='utf-8') as archivo:
-
-            for linea in archivo:
-
-                resolucion = json.loads(linea)
-                if resolucion['estado'] != 'resuelto exacto': continue
-
-                registrar(resolucion['conservar'],resolucion['join_key'],'conservar_exacto')
-
-                for referencia in resolucion['excluir_de_entrega']: registrar(referencia,resolucion['join_key'],'excluir_exacto')
+            for referencia in resolucion['excluir_de_entrega']: decisiones = registrar(referencia,resolucion['join_key'],'excluir_exacto',decisiones)
 
 
-        with( ruta_resolucion / "resoluciones_discrepantes.jsonl").open(encoding='utf-8') as archivo:
+    with( ruta_resolucion / "resoluciones_discrepantes.jsonl").open(encoding='utf-8') as archivo:
 
-            for linea in archivo:
+        for linea in archivo:
 
-                resolucion = json.loads(linea)
+            resolucion = json.loads(linea)
 
-                if resolucion['politica'] != 'excluir_del_enlace_estricto': raise ValueError("Politica desconocida")
+            if resolucion['politica'] != 'excluir_del_enlace_estricto': raise ValueError("Politica desconocida")
 
-                for referencia in resolucion['excluir_de_conjunto_estricto']: registrar(referencia,resolucion['join_key'],'excluir_discrepante')
+            for referencia in resolucion['excluir_de_conjunto_estricto']: decisiones = registrar(referencia,resolucion['join_key'],'excluir_discrepante',decisiones)
 
     return decisiones
 
