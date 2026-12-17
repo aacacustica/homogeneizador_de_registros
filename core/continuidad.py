@@ -112,36 +112,34 @@ def auditar_continuidad(ruta_salida,source_profile):
 
                     ultima = instante
 
-                informe = {
-                    "campaign_id": campana,
-                    "device_id": dispositivo,
-                    "rol": rol,
-                    "serie_periodica": periodica,
-                    "primera_fecha": str(primera) if primera else None,
-                    "ultima_fecha": str(ultima) if ultima else None,
-                    "filas_totales": filas_totales,
-                    "filas_sin_fecha": filas_sin_fecha,
-                    "segundos_observados": segundos_observados,
-                    "segundos_sin_registro": segundos_sin_registro,
-                    "numero_huecos": numero_huecos                   
-                }
+            informe = {
+                "campaign_id": campana,
+                "device_id": dispositivo,
+                "rol": rol,
+                "serie_periodica": periodica,
+                "primera_fecha": str(primera) if primera else None,
+                "ultima_fecha": str(ultima) if ultima else None,
+                "filas_totales": filas_totales,
+                "filas_sin_fecha": filas_sin_fecha,
+                "segundos_observados": segundos_observados,
+                "segundos_sin_registro": segundos_sin_registro,
+                "numero_huecos": numero_huecos                   
+            }
 
-                if periodica: 
-                    cobertura = [bin(mascara).count("1") for mascara in ventanas.values()]
-                    informe.update({
-                    "ventanas_observadas": len(ventanas),
-                    "ventanas_incompletas": sum(valor < 60 for valor in cobertura),
-                    "segundos_esperados_ventanas": (len(ventanas) * 60),
-                    "segundos_observados_ventanas": sum(cobertura),
-                    "segundos_ausentes_ventanas": (len(ventanas) * 60 - sum(cobertura))
+            if periodica: 
+                cobertura = [bin(mascara).count("1") for mascara in ventanas.values()]
+                informe.update({
+                "ventanas_observadas": len(ventanas),
+                "ventanas_incompletas": sum(valor < 60 for valor in cobertura),
+                "segundos_esperados_ventanas": (len(ventanas) * 60),
+                "segundos_observados_ventanas": sum(cobertura),
+                "segundos_ausentes_ventanas": (len(ventanas) * 60 - sum(cobertura))
 
-                    })
+                })
 
-                informes.append(informe)
+            informes.append(informe)
 
-    with(ruta_salida / "continuidad.json").open("w",encoding='utf-8') as archivo:
-
-        json.dump(informes,archivo,indent=4,ensure_ascii=False)
+    with(ruta_salida / "continuidad.json").open("w",encoding='utf-8') as archivo: json.dump(informes,archivo,indent=4,ensure_ascii=False)
 
     return informes
 
