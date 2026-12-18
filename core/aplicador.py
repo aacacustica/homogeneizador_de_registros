@@ -134,7 +134,7 @@ def aplicar_resoluciones(origen,ruta_resolucion,salida):
     temporal.rename(salida)
 
     return resumen
-
+#TODO
 def reutilizar_sin_duplicados(origen,ruta_resolucion):
 
     origen = Path(origen)
@@ -144,16 +144,53 @@ def reutilizar_sin_duplicados(origen,ruta_resolucion):
     decisiones = cargar_decisiones(ruta_resolucion)
 
     if catalogo or decisiones: raise RuntimeError(f"No se pueden reutilizar los datos: existen duplicados o decisiones pendientes.")
-    #TODO
-    
+
+    ruta_indice = origen / "indice.sqlite"
+    uri = ruta_indice.resolve().as_uri() + "?mode=ro"
+
+    with closing(sqlite3.connect(uri,uri=True)) as conexion:
+
+        duplicados = conexion.execute("""SELECT COUNT(*) FROM enlaces WHERE n_acustica > 1 OR n_prediccion > 1""").fetchone()[0]
+
+        if duplicados != 0: raise RuntimeError(f"El índice contiene {duplicados} claves duplicadas.")
+
+    with (origen / "informe_registros.json").open(encoding='utf-8') as archivo: informe_original = json.load(archivo)
+
+    resumen = {
+
+        "filas_reutilizadas": informe_original['filas_exportadas'],
+        "filas_exportadas": informe_original['filas_exportadas'],
+        "archivos_csv": informe_original['archivos_csv'],
+        "filas_excluidas": 0
+    }
+
+    informe = {
+
+        "modo_aplicacion": "reutilizacion_sin_duplicados",
+        **resumen
+    }
+
+    with (origen / "informe_aplicacion.json").open("x",encoding='utf-8') as archivo: json.dump(informe,archivo,indent=4,ensure_ascii=False)
+
+    return resumen
+
 if __name__ == "__main__":
 
     origen = Path(input("Ruta de los datos normalizados: ").strip().strip('"'))
     ruta_resolucion = Path(input("Ruta de las resoluciones: ").strip().strip('"'))
-    
-    salida = origen.parent / (f"depurado_{origen.name}_{uuid4().hex[:8]}")
+    catalogo = leer_catalogo(ruta_resolucion/"catalogo_duplicados.csv")
 
-    resumen = aplicar_resoluciones(origen,ruta_resolucion,salida)
+    if not catalogo:
+
+        print(f"\nNo existen duplicados catalogados.")
+        print(f"Reutilizando los datos normalizados...")
+
+        salida = origen
+        resumen = reutilizar_sin_duplicados(origen,ruta_resolucion)
+    else:
+
+        salida = origen.parent / (f"depurado_{origen.name}_{uuid4().hex[:8]}")
+        resumen = aplicar_resoluciones(origen,ruta_resolucion,salida)
 
     print("\n--- APLICACIÓN DE RESOLUCIONES ---")
 
